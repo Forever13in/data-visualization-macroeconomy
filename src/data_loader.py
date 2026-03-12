@@ -10,12 +10,13 @@ DATA_DIR = Path(__file__).parent.parent / "data"
 
 
 @st.cache_data
-def load_csv(file_path: str) -> pd.DataFrame:
+def load_csv(file_path: str, encoding: str = None) -> pd.DataFrame:
     """
     Load a CSV file into a pandas DataFrame.
     
     Args:
         file_path: Path to the CSV file
+        encoding: Encoding to use (auto-detect if None)
         
     Returns:
         DataFrame containing the CSV data
@@ -28,7 +29,30 @@ def load_csv(file_path: str) -> pd.DataFrame:
     if not path.exists():
         raise FileNotFoundError(f"File not found: {file_path}")
     
-    df = pd.read_csv(file_path)
+    # Try different encodings if not specified
+    if encoding is None:
+        encodings = ['gbk', 'utf-8', 'utf-16', 'latin1']
+        for enc in encodings:
+            try:
+                df = pd.read_csv(file_path, encoding=enc)
+                # Convert date columns automatically
+                for col in df.columns:
+                    if 'date' in col.lower() or 'time' in col.lower():
+                        try:
+                            df[col] = pd.to_datetime(df[col])
+                        except (ValueError, TypeError):
+                            pass
+                return df
+            except Exception:
+                continue
+        
+        # If all encodings fail, raise an exception with detailed info
+        raise Exception(
+            "Failed to decode file with any of the supported encodings. "
+            "Please specify the encoding parameter."
+        )
+    else:
+        df = pd.read_csv(file_path, encoding=encoding)
     
     # Convert date columns automatically
     for col in df.columns:
@@ -63,10 +87,16 @@ def validate_file(file_path: str) -> Tuple[bool, str]:
         return False, "File is empty"
     
     try:
-        pd.read_csv(file_path, nrows=1)
+        # Try GBK encoding first (common for Chinese CSV files)
+        pd.read_csv(file_path, nrows=1, encoding='gbk')
         return True, "Valid CSV file"
     except Exception as e:
-        return False, f"Invalid CSV format: {str(e)}"
+        try:
+            # Try UTF-8 encoding
+            pd.read_csv(file_path, nrows=1, encoding='utf-8')
+            return True, "Valid CSV file"
+        except Exception as e2:
+            return False, f"Invalid CSV format: {str(e2)}"
 
 
 def get_available_datasets() -> List[str]:
@@ -117,4 +147,16 @@ def load_dataset_by_name(dataset_name: str) -> pd.DataFrame:
         DataFrame containing the dataset
     """
     file_path = DATA_DIR / dataset_name
-    return load_csv(str(file_path))
+    
+    # Use specialized loaders for known datasets
+    if 'tax' in dataset_name.lower():
+        from src.data_processor import load_tax_data
+        return load_tax_data()
+    elif 'gdp' in dataset_name.lower():
+        from src.data_processor import load_gdp_data
+        return load_gdp_data()
+    elif 'cpi' in dataset_name.lower():
+        from src.data_processor import load_cpi_main
+        return load_cpi_main()
+    else:
+        return load_csv(str(file_path))
